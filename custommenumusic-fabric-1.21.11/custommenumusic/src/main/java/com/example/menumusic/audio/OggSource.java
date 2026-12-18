@@ -1,45 +1,72 @@
 package com.example.menumusic.audio;
 
-import com.mojang.blaze3d.audio.OggAudioStream;
+import org.lwjgl.stb.STBVorbis;
+import org.lwjgl.stb.STBVorbisInfo;
+import org.lwjgl.system.MemoryStack;
 
 import javax.sound.sampled.AudioFormat;
-import java.io.BufferedInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
+import java.nio.ShortBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** Декодирует .ogg встроенным в Minecraft декодером (stb_vorbis). */
+/** Декодирует .ogg через STBVorbis (LWJGL), который уже есть в Minecraft. */
 public class OggSource implements PcmSource {
-	private final InputStream in;
-	private final OggAudioStream stream;
-	private ByteBuffer current;
+	private final ByteBuffer data; // должен жить, пока жив декодер
+	private final long handle;
+	private final int channels;
+	private final AudioFormat format;
+	private final ShortBuffer chunk =
+		ByteBuffer.allocateDirect(65536 * 2).order(ByteOrder.nativeOrder()).asShortBuffer();
 
 	public OggSource(Path path) throws IOException {
-		this.in = new BufferedInputStream(Files.newInputStream(path));
-		this.stream = new OggAudioStream(in);
+		byte[] bytes = Files.readAllBytes(path);
+		this.data = ByteBuffer.allocateDirect(bytes.length);
+		this.data.put(bytes).flip();
+
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			IntBuffer error = stack.mallocInt(1);
+			this.handle = STBVorbis.stb_vorbis_open_memory(data, error, null);
+			if (handle == 0L) {
+				throw new IOException("Cannot open ogg (stb_vorbis error " + error.get(0) + "): " + path);
+			}
+			STBVorbisInfo info = STBVorbisInfo.malloc(stack);
+			STBVorbis.stb_vorbis_get_info(handle, info);
+			this.channels = info.channels();
+			int rate = info.sample_rate();
+			this.format = new AudioFormat(AudioFormat.Encoding.PCM_SIGNED, rate, 16,
+				channels, channels * 2, rate, false);
+		}
 	}
 
 	@Override
 	public AudioFormat format() {
-		return stream.getFormat();
+		return format;
 	}
 
 	@Override
-	public int read(byte[] buf) throws IOException {
-		if (current == null || !current.hasRemaining()) {
-			current = stream.read(buf.length);
-			if (current == null || !current.hasRemaining()) return -1;
+	public int read(byte[] buf) {
+		int maxShorts = (buf.length / 2 / channels) * channels;
+		chunk.clear();
+		chunk.limit(Math.min(maxShorts, chunk.capacity()));
+
+		int frames = STBVorbis.stb_vorbis_get_samples_short_interleaved(handle, channels, chunk);
+		if (frames <= 0) return -1;
+
+		int samples = frames * channels;
+		for (int i = 0; i < samples; i++) {
+			short s = chunk.get(i);
+			buf[i * 2] = (byte) (s & 0xFF);
+			buf[i * 2 + 1] = (byte) ((s >> 8) & 0xFF);
 		}
-		int n = Math.min(buf.length, current.remaining());
-		current.get(buf, 0, n);
-		return n;
+		return samples * 2;
 	}
 
 	@Override
-	public void close() throws IOException {
-		stream.close();
-		in.close();
+	public void close() {
+		STBVorbis.stb_vorbis_close(handle);
 	}
 }
