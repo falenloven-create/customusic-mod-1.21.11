@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "custommenumusic",
+  "version": "${version}",
+  "name": "Custom Menu Music",
+  "description": "Replaces the vanilla main menu music with your own playlist (mp3, ogg, wav).",
+  "authors": ["You"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.example.menumusic.MenuMusicClient"]
+  },
+  "mixins": ["custommenumusic.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
